@@ -1,8 +1,10 @@
 // Original Prism Cube search policy. The vendored MIT kernel is unchanged.
 import { Cube } from './vendor/two-phase/cube.mjs';
 import { solve } from './vendor/two-phase/twophase.mjs';
+import { rotateCube, unrotateMoves } from './axes.mjs';
 
-export const WORK_LIMITS = Object.freeze({ forward: 2_000_000, inverse: 2_000_000, recovery: 8_000_000 });
+export const WORK_LIMITS = Object.freeze({ forward: 2_000_000, inverse: 2_000_000,
+  recovery: 8_000_000, axis: 2_000_000 });
 
 export function inverseCube(cube) {
   const inverse = new Cube();
@@ -39,12 +41,12 @@ export function solvePrism(cube) {
   let selected = null;
   let nodes = 0;
   const passes = [];
-  function search(view, name, budget, maxLength, invert = false, first = false) {
+  function search(view, name, budget, maxLength, invert = false, first = false, axis = 0) {
     const result = solve(view, { maxLength, nodes: budget, first });
     nodes += result.nodes;
     passes.push({ name, nodes: result.nodes, found: result.moves !== null });
     if (result.moves === null) return;
-    const candidate = simplify(invert ? inverseMoves(result.moves) : result.moves);
+    const candidate = simplify(unrotateMoves(invert ? inverseMoves(result.moves) : result.moves, axis));
     if (!cube.clone().apply(candidate).isSolved()) throw new Error(`Invalid ${name} candidate`);
     // Stable tie rule: keep the earlier pass's answer.
     if (best === null || candidate.length < best.length) {
@@ -58,6 +60,16 @@ export function solvePrism(cube) {
       best === null ? 22 : best.length - 1, true);
   }
   if (best === null) search(cube, 'recovery', WORK_LIMITS.recovery, 24, false, true);
+  // Round 2: preserve the complete round-1 prefix before trying the other phase axes.
+  for (let axis = 1; axis <= 2 && (best === null || best.length > 1); axis++) {
+    const view = rotateCube(cube, axis);
+    search(view, `axis${axis}-forward`, WORK_LIMITS.axis, best === null ? 22 : best.length - 1,
+      false, false, axis);
+    if (best === null || best.length > 1) {
+      search(inverseCube(view), `axis${axis}-inverse`, WORK_LIMITS.axis,
+        best === null ? 22 : best.length - 1, true, false, axis);
+    }
+  }
   if (best === null) throw new Error('No solution within the fixed work limits');
   return { moves: best, nodes, selected, passes };
 }
